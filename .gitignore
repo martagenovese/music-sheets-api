@@ -3,3 +3,5 @@ node_modules/
 data/
 *.log
 .DS_Store.env
+src/img
+Audiveris-5.11.0-windowsConsole-x86_64.msi
