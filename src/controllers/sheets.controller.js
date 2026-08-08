@@ -1,11 +1,6 @@
 const Sheet = require('../models/sheet.model');
-const {
-  emptyResult,
-  resolveImagePath,
-  parseSheetImage,
-  isInputValidationError,
-  describeError,
-} = require('../services/sheetParser.service');
+const { emptyResult, resolveImagePath, parseSheetImage } = require('../services/sheetParser.service');
+const { isInputValidationError, describeError } = require('../utils/errors');
 
 exports.getAll = async (req, res, next) => {
   try {
@@ -46,11 +41,12 @@ exports.parseSheet = async (req, res, next) => {
       layouts: result.layouts,
       audiveris: result.audiveris,
       sourceFiles: result.sourceFiles,
-      warnings: result.warnings,
+      warnings: result.warnings
     });
   } catch (err) {
     if (isInputValidationError(err)) {
       err.statusCode = 400;
+      err.response = { error: err.message };
       return next(err);
     }
     err.statusCode = 500;
@@ -58,7 +54,7 @@ exports.parseSheet = async (req, res, next) => {
       parsed: emptyResult,
       note: 'Audiveris failed or not configured',
       warnings: err.warnings,
-      diagnostics: describeError(err),
+      diagnostics: describeError(err)
     };
     return next(err);
   }
@@ -69,24 +65,25 @@ exports.parseSheetToFile = async (req, res, next) => {
     const imagePath = resolveImagePath(req.query.filename || req.params.filename);
     const result = await parseSheetImage(imagePath, {
       saveToFile: true,
-      outputFile: req.query.outputFile,
+      outputFile: req.query.outputFile
     });
     return res.status(201).json({
       savedTo: result.savedTo,
       sourceFiles: result.sourceFiles,
       layouts: result.payload.layouts,
       warnings: result.warnings,
-      generatedAt: result.payload.generatedAt,
+      generatedAt: result.payload.generatedAt
     });
   } catch (err) {
     if (isInputValidationError(err)) {
       err.statusCode = 400;
+      err.response = { error: err.message };
       return next(err);
     }
     err.statusCode = 500;
     err.response = {
       note: 'Audiveris failed or not configured',
-      diagnostics: describeError(err),
+      diagnostics: describeError(err)
     };
     return next(err);
   }
