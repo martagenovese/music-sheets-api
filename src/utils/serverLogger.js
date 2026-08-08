@@ -22,6 +22,11 @@ const logServerEvent = (message) => {
 };
 
 const logRequest = (req, res) => {
+  const shouldSkip = req.originalUrl.startsWith('/sheets/parse');
+  if (shouldSkip) {
+    return;
+  }
+
   const startedAt = Date.now();
   res.on('finish', () => {
     const durationMs = Date.now() - startedAt;

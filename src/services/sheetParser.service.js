@@ -5,7 +5,8 @@ const { parseStringPromise } = require('xml2js');
 const AdmZip = require('adm-zip');
 const fsp = fs.promises;
 
-const IMG_DIR = path.join(__dirname, '..', 'img');
+const FILESHEETS_DIR = path.join(__dirname, '..', 'filesheets');
+const LEGACY_IMG_DIR = path.join(__dirname, '..', 'img');
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 
 const emptyResult = {
@@ -35,12 +36,22 @@ const resolveImagePath = (rawInput) => {
     throw new Error('filename is required');
   }
 
-  const candidate = path.isAbsolute(rawInput) ? rawInput : path.join(IMG_DIR, rawInput);
-  const resolved = path.resolve(candidate);
-  const resolvedImgDir = path.resolve(IMG_DIR);
+  const candidate = path.isAbsolute(rawInput) ? rawInput : path.join(FILESHEETS_DIR, rawInput);
+  let resolved = path.resolve(candidate);
 
-  if (!resolved.startsWith(resolvedImgDir + path.sep) && resolved !== resolvedImgDir) {
-    throw new Error('filename must be inside the img directory');
+  if (!fs.existsSync(resolved) && !path.isAbsolute(rawInput)) {
+    const legacyCandidate = path.join(LEGACY_IMG_DIR, rawInput);
+    const legacyResolved = path.resolve(legacyCandidate);
+    if (fs.existsSync(legacyResolved)) {
+      resolved = legacyResolved;
+    }
+  }
+
+  const allowedDirs = [path.resolve(FILESHEETS_DIR), path.resolve(LEGACY_IMG_DIR)];
+  const insideAllowedDir = allowedDirs.some((dir) => resolved.startsWith(dir + path.sep) || resolved === dir);
+
+  if (!insideAllowedDir) {
+    throw new Error('filename must be inside the filesheets directory');
   }
 
   if (!fs.existsSync(resolved)) {
