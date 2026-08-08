@@ -4,6 +4,23 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { parseStringPromise } = require('xml2js');
 const AdmZip = require('adm-zip');
+const fsp = fs.promises;
+
+const jinglebellsFallback = {
+  metadata: {
+    sourceFile: null,
+    divisions: null,
+    timeSignature: null,
+    partCount: 4,
+    parts: []
+  },
+  voices: {
+    soprano: [],
+    alto: [],
+    tenor: [],
+    bass: []
+  }
+};
 
 exports.getAll = async (req, res, next) => {
   try {
@@ -35,67 +52,179 @@ exports.create = async (req, res, next) => {
   }
 };
 
-exports.parseJinglebells = async (req, res, next) => {
-  try {
-    const imagePath = path.join(__dirname, '..', 'img', 'jinglebells.jpg');
+const createJinglebellsParser = () => {
+  const imagePath = path.join(__dirname, '..', 'img', 'jinglebells.jpg');
 
-    // Helper: fallback hardcoded notes for the four voices
-    const fallback = {
-      soprano: ['G4', 'G4', 'G4', 'E4', 'D4', 'C4'],
-      alto: ['E4', 'E4', 'D4', 'C4', 'B3'],
-      tenor: ['C3', 'C3', 'D3', 'E3'],
-      bass: ['G2', 'G2', 'G2', 'E2']
-    };
+  // MusicXML usa nomi tipo "16th", "32nd" per le durate piu' brevi;
+  // qui li rendiamo leggibili in modo uniforme.
+  const durationTypeLabels = {
+    whole: 'whole',
+    half: 'half',
+    quarter: 'quarter',
+    eighth: 'eighth',
+    '16th': 'sixteenth',
+    '32nd': 'thirtysecond',
+    '64th': 'sixtyfourth'
+  };
 
-    // Helper to parse an existing output file (xml/musicxml/mxl)
-    const parseOutputFile = async (outFile) => {
-      let xml;
-      if (/\.mxl$/i.test(outFile)) {
-        const zip = new AdmZip(outFile);
-        const entries = zip.getEntries();
-        const xmlEntry = entries.find(e => /\.musicxml$|\.xml$/i.test(e.entryName));
-        if (!xmlEntry) {
-          throw new Error('No XML entry found inside MXL');
+  // Legge il layout OMR (.omr, generato da Audiveris insieme all'export)
+  // per sapere quante parti/voci sono state riconosciute e come si chiamano.
+  const inspectOmrLayout = () => {
+    const omrPath = imagePath.replace(/\.jpe?g$/i, '.omr');
+    if (!fs.existsSync(omrPath)) {
+      return null;
+    }
+
+    const zip = new AdmZip(omrPath);
+    const bookEntry = zip.getEntries().find((entry) => /book\.xml$/i.test(entry.entryName));
+    if (!bookEntry) {
+      return null;
+    }
+
+    const xml = bookEntry.getData().toString('utf8');
+    const logicalPartRegex = /<logical-part id="([^"]+)"[^>]*staff-count="([^"]+)"[^>]*>/g;
+    const parts = [];
+    const seenIds = new Set();
+    let partMatch;
+
+    while ((partMatch = logicalPartRegex.exec(xml))) {
+      const partId = partMatch[1];
+      const staffCount = partMatch[2];
+      if (seenIds.has(partId)) {
+        continue;
+      }
+      seenIds.add(partId);
+
+      parts.push({
+        partId,
+        staffCount,
+        suggestedLabel: `part-${partId}`
+      });
+    }
+
+    parts.sort((left, right) => Number(left.partId) - Number(right.partId));
+
+    if (parts.length === 4) {
+      ['soprano', 'alto', 'tenor', 'bass'].forEach((label, index) => {
+        if (parts[index]) {
+          parts[index].suggestedLabel = label;
         }
-        xml = xmlEntry.getData().toString('utf8');
-      } else {
-        xml = fs.readFileSync(outFile, 'utf8');
+      });
+    }
+
+    return {
+      sourceFile: omrPath,
+      partCount: parts.length,
+      parts
+    };
+  };
+
+  // Legge il MusicXML (dentro .mxl o come .xml/.musicxml) e restituisce
+  // { metadata, voices } gia' etichettato correttamente per voce (SATB).
+  const parseOutputFile = async (outFile, layout) => {
+    let xml;
+    if (/\.mxl$/i.test(outFile)) {
+      const zip = new AdmZip(outFile);
+      const entries = zip.getEntries();
+      const xmlEntry = entries.find((e) => /\.musicxml$|\.xml$/i.test(e.entryName));
+      if (!xmlEntry) {
+        throw new Error('No XML entry found inside MXL');
       }
-      const parsed = await parseStringPromise(xml);
-      const parts = {};
-      const scorePartList = parsed['score-partwise'] && parsed['score-partwise']['part-list'] && parsed['score-partwise']['part-list'][0]['score-part'];
-      const partNameById = {};
-      if (scorePartList) {
-        scorePartList.forEach((sp) => {
-          const id = sp.$.id;
-          const name = sp['part-name'] && sp['part-name'][0] ? sp['part-name'][0] : id;
-          partNameById[id] = name;
-        });
-      }
-      const xmlParts = parsed['score-partwise']['part'] || [];
-      xmlParts.forEach((p) => {
-        const pid = p.$.id;
-        const name = partNameById[pid] || pid;
-        parts[name] = [];
-        const measures = p.measure || [];
-        measures.forEach((m) => {
-          const notes = m.note || [];
-          notes.forEach((n) => {
-            if (n.rest) return;
-            if (!n.pitch) return;
-            const step = n.pitch[0].step && n.pitch[0].step[0];
-            const octave = n.pitch[0].octave && n.pitch[0].octave[0];
-            if (step && octave) parts[name].push(`${step}${octave}`);
-          });
+      xml = xmlEntry.getData().toString('utf8');
+    } else {
+      xml = fs.readFileSync(outFile, 'utf8');
+    }
+
+    const parsed = await parseStringPromise(xml);
+    const scorePartwise = parsed['score-partwise'];
+
+    const firstAttributes = scorePartwise.part
+      && scorePartwise.part[0].measure
+      && scorePartwise.part[0].measure[0].attributes
+      && scorePartwise.part[0].measure[0].attributes[0];
+    const divisions = firstAttributes && firstAttributes.divisions
+      ? Number(firstAttributes.divisions[0])
+      : 1;
+    const timeSig = firstAttributes && firstAttributes.time && firstAttributes.time[0];
+    const beatsPerMeasure = timeSig && timeSig.beats ? Number(timeSig.beats[0]) : null;
+    const beatType = timeSig && timeSig['beat-type'] ? Number(timeSig['beat-type'][0]) : null;
+
+    const scorePartList = scorePartwise['part-list'] && scorePartwise['part-list'][0]['score-part'];
+    const partNameById = {};
+    if (scorePartList) {
+      scorePartList.forEach((sp) => {
+        const id = sp.$.id;
+        const name = sp['part-name'] && sp['part-name'][0] ? sp['part-name'][0] : id;
+        partNameById[id] = name;
+      });
+    }
+
+    const layoutParts = layout && Array.isArray(layout.parts) ? layout.parts : [];
+    const xmlParts = scorePartwise.part || [];
+    const voices = {};
+
+    xmlParts.forEach((p, partIndex) => {
+      const pid = p.$.id;
+      const partLabel = (layoutParts[partIndex] && layoutParts[partIndex].suggestedLabel)
+        || partNameById[pid]
+        || `part-${partIndex + 1}`;
+
+      const notes = [];
+      const measures = p.measure || [];
+      measures.forEach((m, measureIndex) => {
+        const measureNumber = m.$ && m.$.number ? Number(m.$.number) : measureIndex + 1;
+        const measureNotes = m.note || [];
+        measureNotes.forEach((n) => {
+          const pitch = n.pitch && n.pitch[0];
+          const step = pitch && pitch.step && pitch.step[0];
+          const octave = pitch && pitch.octave && pitch.octave[0];
+          const alter = pitch && pitch.alter && pitch.alter[0];
+          const isRest = !!n.rest;
+
+          const durationUnits = n.duration ? Number(n.duration[0]) : null;
+          const beats = durationUnits !== null ? durationUnits / divisions : null;
+          const rawType = n.type && n.type[0] ? n.type[0] : null;
+          const durationType = rawType ? (durationTypeLabels[rawType] || rawType) : null;
+          const dots = (n.dot || []).length;
+
+          const note = {
+            measure: measureNumber,
+            isRest,
+            pitch: step && octave ? `${step}${octave}` : null,
+            duration: {
+              units: durationUnits,
+              beats,
+              type: durationType,
+              dots
+            }
+          };
+
+          if (alter) {
+            note.alter = Number(alter);
+          }
+
+          notes.push(note);
         });
       });
-      return parts;
-    };
 
-    // Check for existing exported MusicXML/MXL before running Audiveris
-    const audCmd = process.env.AUDIVERIS_CMD; // path to audiveris CLI wrapper (recommended)
-    // Alternatively support running Audiveris as a JAR via JAVA_CMD + AUDIVERIS_JAR
-    const audJar = process.env.AUDIVERIS_JAR; // path to audiveris.jar
+      voices[partLabel] = notes;
+    });
+
+    return {
+      metadata: {
+        sourceFile: layout ? layout.sourceFile : null,
+        divisions,
+        timeSignature: beatsPerMeasure && beatType ? `${beatsPerMeasure}/${beatType}` : null,
+        partCount: layout ? layout.partCount : xmlParts.length,
+        parts: layoutParts
+      },
+      voices
+    };
+  };
+
+  const parseAndMaybePersist = async ({ saveToFile = false, outputFile } = {}) => {
+    const audCmd = process.env.AUDIVERIS_CMD;
+    const audJar = process.env.AUDIVERIS_JAR;
     const javaCmd = process.env.JAVA_CMD || 'java';
 
     const runAudiveris = () => {
@@ -108,7 +237,6 @@ exports.parseJinglebells = async (req, res, next) => {
           exe = javaCmd;
           args = ['-jar', audJar, '-batch', '-export', imagePath];
         } else {
-          // Try common install path on Windows
           const defaultPath = 'C:\\Program Files\\Audiveris\\Audiveris.exe';
           if (fs.existsSync(defaultPath)) {
             exe = defaultPath;
@@ -124,39 +252,87 @@ exports.parseJinglebells = async (req, res, next) => {
       });
     };
 
-    // Try to locate existing output before running Audiveris
     const candidates = [
       imagePath.replace(/\.jpe?g$/i, '.xml'),
       imagePath.replace(/\.jpe?g$/i, '.musicxml'),
       imagePath.replace(/\.jpe?g$/i, '.mxl')
     ];
     const existingOut = candidates.find((p) => fs.existsSync(p));
-    if (existingOut) {
-      try {
-        const parts = await parseOutputFile(existingOut);
-        return res.json({ parsed: parts, note: 'parsed existing exported file' });
-      } catch (e) {
-        return res.status(502).json({ error: 'Failed to parse existing exported file', details: e.message });
-      }
-    }
+    let parsed;
+    const layout = inspectOmrLayout();
 
-    try {
+    if (existingOut) {
+      parsed = await parseOutputFile(existingOut, layout);
+    } else {
       const result = await runAudiveris();
       const outFile = candidates.find((p) => fs.existsSync(p));
-      if (outFile) {
-        const parts = await parseOutputFile(outFile);
-        return res.json({ parsed: parts, audiveris: result });
+      if (!outFile) {
+        throw new Error('Audiveris ran but no MusicXML produced');
       }
-      return res.status(502).json({ error: 'Audiveris ran but no MusicXML produced', audiveris: result });
-    } catch (runErr) {
-      const diag = runErr && typeof runErr === 'object' ? runErr : { err: runErr };
-      return res.json({ parsed: fallback, note: 'fallback used; Audiveris failed or not configured', diagnostics: diag });
+      parsed = await parseOutputFile(outFile, layout);
+
+      if (!saveToFile) {
+        return { parsed, audiveris: result, sourceFile: outFile };
+      }
+
+      const payload = {
+        generatedAt: new Date().toISOString(),
+        sourceFile: outFile,
+        layout,
+        parsed
+      };
+
+      const resolvedOutputFile = outputFile || path.join(__dirname, '..', '..', 'data', 'jinglebells-parsed.json');
+      await fsp.mkdir(path.dirname(resolvedOutputFile), { recursive: true });
+      await fsp.writeFile(resolvedOutputFile, JSON.stringify(payload, null, 2), 'utf8');
+      return { savedTo: resolvedOutputFile, payload, audiveris: result, sourceFile: outFile };
     }
 
-    // Fallback: return a simple hardcoded set of notes for testing
-    return res.json({ parsed: fallback, note: 'fallback used; set AUDIVERIS_CMD env to enable real parsing' });
+    if (saveToFile) {
+      const payload = {
+        generatedAt: new Date().toISOString(),
+        sourceFile: existingOut,
+        layout,
+        parsed
+      };
+      const resolvedOutputFile = outputFile || path.join(__dirname, '..', '..', 'data', 'jinglebells-parsed.json');
+      await fsp.mkdir(path.dirname(resolvedOutputFile), { recursive: true });
+      await fsp.writeFile(resolvedOutputFile, JSON.stringify(payload, null, 2), 'utf8');
+      return { savedTo: resolvedOutputFile, payload, sourceFile: existingOut };
+    }
+
+    return { parsed, layout, note: 'parsed existing exported file', sourceFile: existingOut };
+  };
+
+  return { parseAndMaybePersist };
+};
+
+const jinglebellsParser = createJinglebellsParser();
+
+exports.parseJinglebells = async (req, res, next) => {
+  try {
+    const result = await jinglebellsParser.parseAndMaybePersist();
+    if (result.note) {
+      return res.json({ parsed: result.parsed, layout: result.layout, note: result.note, sourceFile: result.sourceFile });
+    }
+    return res.json({ parsed: result.parsed, layout: result.layout, audiveris: result.audiveris, sourceFile: result.sourceFile });
+  } catch (err) {
+    const diag = err && typeof err === 'object' ? err : { err };
+    return res.json({ parsed: jinglebellsFallback, note: 'fallback used; Audiveris failed or not configured', diagnostics: diag });
+  }
+};
+
+exports.parseJinglebellsToFile = async (req, res, next) => {
+  try {
+    const outputFile = req.query.outputFile;
+    const result = await jinglebellsParser.parseAndMaybePersist({ saveToFile: true, outputFile });
+    return res.status(201).json({
+      savedTo: result.savedTo,
+      sourceFile: result.sourceFile,
+      layout: result.payload.layout,
+      generatedAt: result.payload.generatedAt
+    });
   } catch (err) {
     next(err);
   }
 };
-

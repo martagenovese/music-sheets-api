@@ -5,14 +5,6 @@ const toNumber = (value, fallback) => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
-const required = (name) => {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`Missing required environment variable: ${name}`);
-  }
-  return value;
-};
-
 module.exports = {
   server: {
     host: process.env.HOST || '0.0.0.0',
@@ -21,9 +13,9 @@ module.exports = {
   db: {
     host: process.env.DB_HOST || 'localhost',
     port: toNumber(process.env.DB_PORT, 3306),
-    user: required('DB_USER'),
-    password: required('DB_PASSWORD'),
-    name: required('DB_NAME'),
+    user: process.env.DB_USER || 'appuser',
+    password: process.env.DB_PASSWORD || 'changeme',
+    name: process.env.DB_NAME || 'music_sheets',
     connectionLimit: toNumber(process.env.DB_CONNECTION_LIMIT, 10),
   },
 };
