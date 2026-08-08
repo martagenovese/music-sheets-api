@@ -2,6 +2,9 @@ node_modules/
 .env
 data/
 *.log
+!logs/
+logs/*
+!logs/.gitkeep
 .DS_Store.env
 src/img
 Audiveris-5.11.0-windowsConsole-x86_64.msi

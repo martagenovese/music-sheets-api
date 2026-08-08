@@ -1,5 +1,8 @@
+const { logError } = require('../utils/serverLogger');
+
 module.exports = (err, req, res, next) => {
   console.error(err);
+  logError(err, req);
 
   const statusCode = err.statusCode || err.status || 500;
   const response = err.response || err.payload || null;
