@@ -1,13 +1,7 @@
-const express = require('express');
 const app = require('./app');
-const PORT = process.env.PORT || 3000;
+const { server } = require('./config/env');
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Listening on port ${PORT}`);
-});
-app.use(express.json());
-
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok' });
+app.listen(server.port, server.host, () => {
+  console.log(`Listening on ${server.host}:${server.port}`);
 });
 
