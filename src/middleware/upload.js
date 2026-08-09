@@ -6,13 +6,21 @@ const config = require('../config/paths');
 fs.mkdirSync(config.PDFS_DIR, { recursive: true });
 
 // Rende il nome file sicuro: niente path traversal, niente caratteri strani.
-// Antepone un timestamp per evitare collisioni tra upload con lo stesso nome.
+// Mantiene il nome originale; aggiunge un suffisso numerico SOLO se un file
+// con quel nome esiste gia' in PDFS_DIR, per evitare sovrascritture silenziose.
 const sanitizeFilename = (originalName) => {
   const ext = path.extname(originalName).toLowerCase();
   const base = path.basename(originalName, ext)
     .replace(/[^a-zA-Z0-9-_]/g, '_')
     .slice(0, 100);
-  return `${Date.now()}-${base}${ext}`;
+
+  let candidate = `${base}${ext}`;
+  let suffix = 1;
+  while (fs.existsSync(path.join(config.PDFS_DIR, candidate))) {
+    candidate = `${base}-${suffix}${ext}`;
+    suffix += 1;
+  }
+  return candidate;
 };
 
 const storage = multer.diskStorage({

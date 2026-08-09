@@ -34,7 +34,7 @@ const resolveImagePath = (rawInput) => {
   }
 
   if (!fs.existsSync(resolved)) {
-    throw new Error(`File not found: ${resolved}`);
+    throw new Error(`File not found: ${path.basename(resolved)}`);
   }
 
   return resolved;
