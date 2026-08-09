@@ -2,6 +2,7 @@ const { logError } = require('../utils/serverLogger');
 const { sanitizePublicResponse } = require('../utils/responsePaths');
 
 module.exports = (err, req, res, next) => {
+  console.error(err);
   logError(err, req);
 
   const statusCode = err.statusCode || err.status || 500;
