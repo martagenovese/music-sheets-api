@@ -3,53 +3,58 @@ const path = require('path');
 const AdmZip = require('adm-zip');
 
 // Trova tutti i file MusicXML (.mxl/.musicxml/.xml) prodotti da Audiveris
-// per un dato input. Con un solo movimento sara' un array di un elemento;
-// con piu' movimenti (es. PDF multipagina con piu' brani) puo' contenerne
-// diversi.
-const findMusicXmlFiles = (imagePath) => {
-  const dir = path.dirname(imagePath);
+// per un dato input, cercando dentro outputDir (non piu' accanto al file
+// sorgente: input e output sono ora in cartelle separate).
+const findMusicXmlFiles = (imagePath, outputDir) => {
   const base = path.basename(imagePath, path.extname(imagePath));
   const extPriority = ['.mxl', '.musicxml', '.xml'];
   const found = new Set();
 
-  // Caso 1: singolo file accanto all'input, es. jinglebells.mxl
+  if (!fs.existsSync(outputDir)) {
+    return [];
+  }
+
+  // Caso 1: singolo file dentro outputDir, es. mayItBe.mxl
   extPriority.forEach((ext) => {
-    const direct = path.join(dir, `${base}${ext}`);
+    const direct = path.join(outputDir, `${base}${ext}`);
     if (fs.existsSync(direct)) {
       found.add(direct);
     }
   });
 
-  // Caso 2: "book folder" dedicata (nominata come l'input senza estensione)
-  // contenente uno o piu' file per movimento.
-  const bookDir = path.join(dir, base);
+  // Caso 2: "book folder" dedicata dentro outputDir (nominata come l'input
+  // senza estensione) contenente uno o piu' file per movimento.
+  const bookDir = path.join(outputDir, base);
   if (fs.existsSync(bookDir) && fs.statSync(bookDir).isDirectory()) {
     fs.readdirSync(bookDir)
       .filter((f) => extPriority.some((ext) => f.endsWith(ext)))
       .forEach((f) => found.add(path.join(bookDir, f)));
   }
 
-  // Caso 3: file multipli accanto all'input con suffisso numerico,
-  // es. jinglebells-1.mxl, jinglebells-2.mxl (naming da movimento).
-  fs.readdirSync(dir)
+  // Caso 3: file multipli dentro outputDir con suffisso numerico,
+  // es. mayItBe-1.mxl, mayItBe-2.mxl (naming da movimento).
+  fs.readdirSync(outputDir)
     .filter((f) => f.startsWith(`${base}-`) && extPriority.some((ext) => f.endsWith(ext)))
-    .forEach((f) => found.add(path.join(dir, f)));
+    .forEach((f) => found.add(path.join(outputDir, f)));
 
   return [...found].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 };
 
-// Trova il/i file .omr generati da Audiveris per un dato input.
-const findOmrFiles = (imagePath) => {
-  const dir = path.dirname(imagePath);
+// Trova il/i file .omr generati da Audiveris per un dato input, dentro outputDir.
+const findOmrFiles = (imagePath, outputDir) => {
   const base = path.basename(imagePath, path.extname(imagePath));
   const found = [];
 
-  const directOmr = path.join(dir, `${base}.omr`);
+  if (!fs.existsSync(outputDir)) {
+    return found;
+  }
+
+  const directOmr = path.join(outputDir, `${base}.omr`);
   if (fs.existsSync(directOmr)) {
     found.push(directOmr);
   }
 
-  const bookDir = path.join(dir, base);
+  const bookDir = path.join(outputDir, base);
   if (fs.existsSync(bookDir) && fs.statSync(bookDir).isDirectory()) {
     fs.readdirSync(bookDir)
       .filter((f) => f.endsWith('.omr'))

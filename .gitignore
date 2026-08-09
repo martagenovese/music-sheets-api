@@ -6,6 +6,7 @@ data/
 logs/*
 !logs/.gitkeep
 .DS_Store.env
-src/filesheets
+src/storage/derived/**
+src/storage/pdfs/**
 Audiveris-5.11.0-windowsConsole-x86_64.msi
 src/tests

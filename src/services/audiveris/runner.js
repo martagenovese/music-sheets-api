@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const { execFile } = require('child_process');
 const config = require('../../config/paths');
 
@@ -43,8 +44,7 @@ const toSheetRangeArg = (sheetNumbers) => {
 };
 
 // Estrae solo le righe di log realmente utili (errori, warning, esito
-// finale) da un output Audiveris potenzialmente molto lungo, per non
-// riversare centinaia di righe di debug interno nella risposta.
+// finale) da un output Audiveris potenzialmente molto lungo.
 const summarizeAudiverisLog = (stdout) => {
   if (!stdout) return [];
   return stdout
@@ -53,23 +53,27 @@ const summarizeAudiverisLog = (stdout) => {
       || /flagged as invalid/.test(line)
       || /exported to/.test(line)
       || /Could not export/.test(line))
-    .slice(-15); // solo le ultime 15 righe rilevanti: bastano per capire l'esito
+    .slice(-15);
 };
 
-const runAudiveris = (imagePath) => {
+// Esegue Audiveris su imagePath, scrivendo tutti gli output (.omr, .mxl,
+// .xml) dentro outputDir invece che accanto al file sorgente.
+const runAudiveris = (imagePath, outputDir) => {
   const { cmd: audCmd, jar: audJar, javaCmd, defaultExePath } = config.audiveris;
+
+  fs.mkdirSync(outputDir, { recursive: true });
 
   const buildInvocation = (targetPath, extraArgs = []) => {
     let exe;
     // "--" e' fondamentale: dice al parser CLI di Audiveris che da qui in
     // poi c'e' solo il file di input, non altri valori per -sheets (che
     // altrimenti "ingoia" anche il path come se fosse un numero di pagina).
-    let args = ['-batch', '-export', ...extraArgs, '--', targetPath];
+    let args = ['-batch', '-export', '-output', outputDir, ...extraArgs, '--', targetPath];
     if (audCmd) {
       exe = audCmd;
     } else if (audJar) {
       exe = javaCmd;
-      args = ['-jar', audJar, '-batch', '-export', ...extraArgs, '--', targetPath];
+      args = ['-jar', audJar, ...args];
     } else if (fs.existsSync(defaultExePath)) {
       exe = defaultExePath;
     } else {
@@ -109,10 +113,11 @@ const runAudiveris = (imagePath) => {
     }
 
     // Il primo tentativo (fallito solo per l'export finale) ha comunque gia'
-    // salvato il progetto .omr con i risultati OMR delle pagine valide.
-    // Ripartire da li' invece che dal file originale evita di rianalizzare
-    // da zero le pagine gia' riuscite: il secondo giro fa solo il re-export.
-    const omrProjectPath = imagePath.replace(/\.(jpe?g|png|pdf)$/i, '.omr');
+    // salvato il progetto .omr con i risultati OMR delle pagine valide,
+    // dentro outputDir. Ripartire da li' invece che dal file originale
+    // evita di rianalizzare da zero le pagine gia' riuscite.
+    const base = path.basename(imagePath, path.extname(imagePath));
+    const omrProjectPath = path.join(outputDir, `${base}.omr`);
     const retryTarget = fs.existsSync(omrProjectPath) ? omrProjectPath : imagePath;
 
     const sheetRange = toSheetRangeArg(validSheets);

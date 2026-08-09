@@ -4,8 +4,17 @@ const path = require('path');
 const SRC_DIR = path.join(__dirname, '..');
 
 module.exports = {
-  FILE_DIR: path.join(SRC_DIR, 'filesheets'),
+  // File originali caricati dall'utente (pdf, jpg, png). NON contiene mai
+  // output di Audiveris.
+  PDFS_DIR: path.join(SRC_DIR, 'storage', 'pdfs'),
+
+  // Tutto cio' che Audiveris produce (.omr, .mxl, .musicxml, .xml), separato
+  // in una sottocartella per file sorgente (storage/derived/<basename>/...).
+  DERIVED_DIR: path.join(SRC_DIR, 'storage', 'derived'),
+
   DATA_DIR: path.join(SRC_DIR, '..', 'data'),
+
+  ALLOWED_UPLOAD_EXTENSIONS: ['.pdf', '.jpg', '.jpeg', '.png'],
 
   audiveris: {
     // Comando/wrapper custom, se impostato ha priorita' su tutto il resto

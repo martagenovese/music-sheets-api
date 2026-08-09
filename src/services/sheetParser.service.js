@@ -19,18 +19,18 @@ const emptyResult = {
 };
 
 // Risolve un nome file (o path relativo) fornito dall'utente in un path
-// assoluto DENTRO FILE_DIR, impedendo path traversal.
+// assoluto DENTRO PDFS_DIR, impedendo path traversal.
 const resolveImagePath = (rawInput) => {
   if (!rawInput || typeof rawInput !== 'string') {
     throw new Error('filename is required');
   }
 
-  const candidate = path.isAbsolute(rawInput) ? rawInput : path.join(config.FILE_DIR, rawInput);
+  const candidate = path.isAbsolute(rawInput) ? rawInput : path.join(config.PDFS_DIR, rawInput);
   const resolved = path.resolve(candidate);
-  const resolvedFileDir = path.resolve(config.FILE_DIR);
+  const resolvedPdfsDir = path.resolve(config.PDFS_DIR);
 
-  if (!resolved.startsWith(resolvedFileDir + path.sep) && resolved !== resolvedFileDir) {
-    throw new Error('filename must be inside the file directory');
+  if (!resolved.startsWith(resolvedPdfsDir + path.sep) && resolved !== resolvedPdfsDir) {
+    throw new Error('filename must be inside the pdfs directory');
   }
 
   if (!fs.existsSync(resolved)) {
@@ -40,23 +40,27 @@ const resolveImagePath = (rawInput) => {
   return resolved;
 };
 
+// Cartella derivata dedicata a UN file sorgente: storage/derived/<basename>/
+// Cosi' gli output di sheet diversi non si mischiano mai tra loro.
+const deriveOutputDir = (imagePath) => {
+  const base = path.basename(imagePath, path.extname(imagePath));
+  return path.join(config.DERIVED_DIR, base);
+};
+
 // Parser generico: prende il path assoluto di un'immagine o PDF (dentro
-// FILE_DIR) e restituisce { parsed, layouts, sourceFiles, audiveris, warnings }.
-// Gestisce sia un singolo output sia piu' output (PDF multipagina con piu'
-// brani), ed e' resiliente a pagine/movimenti singolarmente problematici.
+// PDFS_DIR) e restituisce { parsed, layouts, sourceFiles, audiveris, warnings }.
 const parseSheetImage = async (imagePath, { saveToFile = false, outputFile } = {}) => {
-  let musicXmlFiles = findMusicXmlFiles(imagePath);
+  const outputDir = deriveOutputDir(imagePath);
+  let musicXmlFiles = findMusicXmlFiles(imagePath, outputDir);
   let audiverisResult;
   const warnings = [];
 
   if (!musicXmlFiles.length) {
-    audiverisResult = await runAudiveris(imagePath);
-    musicXmlFiles = findMusicXmlFiles(imagePath);
+    audiverisResult = await runAudiveris(imagePath, outputDir);
+    musicXmlFiles = findMusicXmlFiles(imagePath, outputDir);
     if (!musicXmlFiles.length) {
       throw new Error('Audiveris ran but no MusicXML produced');
     }
-    // Teniamo solo un riassunto del log (poche righe rilevanti), non il
-    // dump completo: e' rumore per chi consuma l'API in caso di successo.
     audiverisResult = {
       used: audiverisResult.used,
       skippedSheets: audiverisResult.skippedSheets,
@@ -74,14 +78,12 @@ const parseSheetImage = async (imagePath, { saveToFile = false, outputFile } = {
     });
   }
 
-  const omrFiles = findOmrFiles(imagePath);
+  const omrFiles = findOmrFiles(imagePath, outputDir);
   const layouts = musicXmlFiles.map((_, index) => {
     const omrPath = omrFiles.length === 1 ? omrFiles[0] : omrFiles[index];
     return omrPath ? inspectOmrLayout(omrPath) : null;
   });
 
-  // Ogni movimento viene parsato in isolamento: se un file e' corrotto o
-  // malformato, non blocca gli altri movimenti gia' andati a buon fine.
   const movementResults = [];
   for (let i = 0; i < musicXmlFiles.length; i += 1) {
     try {
@@ -91,7 +93,8 @@ const parseSheetImage = async (imagePath, { saveToFile = false, outputFile } = {
     } catch (parseErr) {
       warnings.push({
         type: 'movement_parse_failed',
-        message: `Impossibile leggere un file MusicXML: ${parseErr.message}`
+        message: `Impossibile leggere ${musicXmlFiles[i]}: ${parseErr.message}`,
+        file: musicXmlFiles[i]
       });
     }
   }

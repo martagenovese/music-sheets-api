@@ -1,7 +1,6 @@
 const Sheet = require('../models/sheet.model');
 const { emptyResult, resolveImagePath, parseSheetImage } = require('../services/sheetParser.service');
 const { isInputValidationError, describeError } = require('../utils/errors');
-const { sanitizePublicResponse, sanitizeResponsePaths } = require('../utils/responsePaths');
 
 exports.getAll = async (req, res, next) => {
   try {
@@ -33,16 +32,55 @@ exports.create = async (req, res, next) => {
   }
 };
 
+// POST /sheets/upload (multipart/form-data, campo "file").
+// Il file e' gia' stato salvato su disco da multer (middleware/upload.js)
+// quando questa funzione viene eseguita: qui creiamo solo il record DB
+// collegato al file appena scritto.
+exports.uploadSheet = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      const err = new Error('file is required (multipart/form-data, field "file")');
+      err.statusCode = 400;
+      err.response = { error: err.message };
+      return next(err);
+    }
+
+    const owner = req.body.owner;
+    if (!owner) {
+      const err = new Error('owner is required');
+      err.statusCode = 400;
+      err.response = { error: err.message };
+      return next(err);
+    }
+
+    const sheet = await Sheet.create(owner, req.file.path);
+
+    return res.status(201).json({
+      sheet,
+      file: {
+        originalName: req.file.originalname,
+        savedAs: req.file.filename,
+        path: req.file.path,
+        size: req.file.size
+      }
+    });
+  } catch (err) {
+    err.statusCode = err.statusCode || 500;
+    return next(err);
+  }
+};
+
 exports.parseSheet = async (req, res, next) => {
   try {
     const imagePath = resolveImagePath(req.query.filename || req.params.filename);
     const result = await parseSheetImage(imagePath);
-    return res.json(sanitizePublicResponse({
+    return res.json({
       parsed: result.parsed,
       layouts: result.layouts,
       audiveris: result.audiveris,
+      sourceFiles: result.sourceFiles,
       warnings: result.warnings
-    }));
+    });
   } catch (err) {
     if (isInputValidationError(err)) {
       err.statusCode = 400;
@@ -53,8 +91,8 @@ exports.parseSheet = async (req, res, next) => {
     err.response = {
       parsed: emptyResult,
       note: 'Audiveris failed or not configured',
-      warnings: sanitizePublicResponse(err.warnings),
-      diagnostics: sanitizePublicResponse(describeError(err))
+      warnings: err.warnings,
+      diagnostics: describeError(err)
     };
     return next(err);
   }
@@ -67,12 +105,13 @@ exports.parseSheetToFile = async (req, res, next) => {
       saveToFile: true,
       outputFile: req.query.outputFile
     });
-    return res.status(201).json(sanitizePublicResponse({
+    return res.status(201).json({
+      savedTo: result.savedTo,
+      sourceFiles: result.sourceFiles,
       layouts: result.payload.layouts,
       warnings: result.warnings,
-      audiveris: result.audiveris,
       generatedAt: result.payload.generatedAt
-    }));
+    });
   } catch (err) {
     if (isInputValidationError(err)) {
       err.statusCode = 400;
@@ -82,7 +121,7 @@ exports.parseSheetToFile = async (req, res, next) => {
     err.statusCode = 500;
     err.response = {
       note: 'Audiveris failed or not configured',
-      diagnostics: sanitizePublicResponse(describeError(err))
+      diagnostics: describeError(err)
     };
     return next(err);
   }
