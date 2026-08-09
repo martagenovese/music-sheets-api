@@ -1,6 +1,7 @@
 const Sheet = require('../models/sheet.model');
 const { emptyResult, resolveImagePath, parseSheetImage } = require('../services/sheetParser.service');
 const { isInputValidationError, describeError } = require('../utils/errors');
+const { sanitizePublicResponse, sanitizeResponsePaths } = require('../utils/responsePaths');
 
 exports.getAll = async (req, res, next) => {
   try {
@@ -36,13 +37,12 @@ exports.parseSheet = async (req, res, next) => {
   try {
     const imagePath = resolveImagePath(req.query.filename || req.params.filename);
     const result = await parseSheetImage(imagePath);
-    return res.json({
+    return res.json(sanitizePublicResponse({
       parsed: result.parsed,
       layouts: result.layouts,
       audiveris: result.audiveris,
-      sourceFiles: result.sourceFiles,
       warnings: result.warnings
-    });
+    }));
   } catch (err) {
     if (isInputValidationError(err)) {
       err.statusCode = 400;
@@ -53,8 +53,8 @@ exports.parseSheet = async (req, res, next) => {
     err.response = {
       parsed: emptyResult,
       note: 'Audiveris failed or not configured',
-      warnings: err.warnings,
-      diagnostics: describeError(err)
+      warnings: sanitizePublicResponse(err.warnings),
+      diagnostics: sanitizePublicResponse(describeError(err))
     };
     return next(err);
   }
@@ -67,13 +67,12 @@ exports.parseSheetToFile = async (req, res, next) => {
       saveToFile: true,
       outputFile: req.query.outputFile
     });
-    return res.status(201).json({
-      savedTo: result.savedTo,
-      sourceFiles: result.sourceFiles,
+    return res.status(201).json(sanitizePublicResponse({
       layouts: result.payload.layouts,
       warnings: result.warnings,
+      audiveris: result.audiveris,
       generatedAt: result.payload.generatedAt
-    });
+    }));
   } catch (err) {
     if (isInputValidationError(err)) {
       err.statusCode = 400;
@@ -83,7 +82,7 @@ exports.parseSheetToFile = async (req, res, next) => {
     err.statusCode = 500;
     err.response = {
       note: 'Audiveris failed or not configured',
-      diagnostics: describeError(err)
+      diagnostics: sanitizePublicResponse(describeError(err))
     };
     return next(err);
   }

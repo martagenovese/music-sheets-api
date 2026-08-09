@@ -91,8 +91,7 @@ const parseSheetImage = async (imagePath, { saveToFile = false, outputFile } = {
     } catch (parseErr) {
       warnings.push({
         type: 'movement_parse_failed',
-        message: `Impossibile leggere ${musicXmlFiles[i]}: ${parseErr.message}`,
-        file: musicXmlFiles[i]
+        message: `Impossibile leggere un file MusicXML: ${parseErr.message}`
       });
     }
   }
