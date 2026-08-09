@@ -1,3 +1,5 @@
+const fs = require('fs');
+const fsp = fs.promises;
 const Sheet = require('../models/sheet.model');
 const { emptyResult, resolveImagePath, parseSheetImage } = require('../services/sheetParser.service');
 const { isInputValidationError, describeError } = require('../utils/errors');
@@ -53,7 +55,21 @@ exports.uploadSheet = async (req, res, next) => {
       return next(err);
     }
 
-    const sheet = await Sheet.create(owner, req.file.path);
+    let sheet;
+    try {
+      sheet = await Sheet.create(owner, req.file.path);
+    } catch (dbErr) {
+      // L'inserimento DB e' fallito: il file era gia' stato scritto su disco
+      // da multer prima che questa funzione partisse. Lo rimuoviamo per non
+      // lasciare file orfani senza un record collegato (operazione tutto-o-niente).
+      await fsp.unlink(req.file.path).catch((unlinkErr) => {
+        // Non blocchiamo la risposta se anche la cancellazione fallisce, ma
+        // lo segnaliamo nell'errore cosi' finisce nel log (serve pulizia manuale).
+        dbErr.cleanupFailed = true;
+        dbErr.cleanupError = unlinkErr.message;
+      });
+      throw dbErr;
+    }
 
     return res.status(201).json({
       sheet,
