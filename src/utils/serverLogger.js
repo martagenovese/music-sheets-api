@@ -52,6 +52,7 @@ const logError = (err, req) => {
     stack,
   ].filter(Boolean).join('\n');
 
+  // Log the error to the console immediately for visibility
   writeLog('error.log', payload).catch((writeErr) => {
     console.error('Failed to write error log:', writeErr);
   });
